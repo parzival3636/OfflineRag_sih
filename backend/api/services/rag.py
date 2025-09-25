@@ -24,7 +24,7 @@
 
 # # Setup Groq client for AI responses
 # try:
-#     groq_client = Groq(api_key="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")
+#     groq_client = Groq(api_key="")
 #     logger.info("Groq client initialized successfully")
 # except Exception as e:
 #     logger.error(f"Error initializing Groq client: {e}")
@@ -297,7 +297,7 @@ except Exception as e:
 LM_STUDIO_CONFIG = {
     "base_url": "http://localhost:1234/v1/chat/completions",
     "model_name": "qwen2.5-3b-instruct",  # Change this to match your loaded model in LM Studio
-    "timeout": 200
+    "timeout": 300  # Increased timeout for longer responses
 }
 
 def get_document_chunks_for_query(doc_id, question, max_chunks=15):
@@ -378,22 +378,22 @@ def answer_query(doc_id, question):
         # 4. Adjust response settings based on question type
         question_lower = question.lower()
         
-        # For comprehensive requests, allow longer responses (adjusted for Phi-3 Mini)
+        # For comprehensive requests, allow longer responses (increased limits)
         if any(keyword in question_lower for keyword in [
             'entire document', 'whole document', 'complete', 'full text', 'all content'
         ]):
-            max_tokens = 2000  # Adjusted for Phi-3 Mini
+            max_tokens = 4000  # Much higher for full documents
             temperature = 0.1  # More deterministic
         elif any(keyword in question_lower for keyword in [
             'mcq', 'multiple choice', 'list', 'points', 'steps', 'examples'
         ]):
-            max_tokens = 1500  # Long structured responses
+            max_tokens = 3000  # Higher for structured responses
             temperature = 0.2
         elif 'summary' in question_lower or 'summarize' in question_lower:
-            max_tokens = 1200  # Comprehensive summaries
+            max_tokens = 2500  # Higher for comprehensive summaries
             temperature = 0.3
         else:
-            max_tokens = 800   # Regular answers
+            max_tokens = 2000   # Much higher for regular answers
             temperature = 0.3
 
         # 5. Call Phi-3 Mini via LM Studio
@@ -401,10 +401,12 @@ def answer_query(doc_id, question):
 
 Instructions:
 - Use only the information from the document chunks provided
-- Be thorough and complete in your responses
-- If asked for lists or MCQs, provide the exact number requested
-- Structure your response clearly
-- If information is not in the documents, say so clearly"""
+- Be thorough and complete in your responses - DO NOT truncate or cut off your answers
+- If asked for lists or MCQs, provide the exact number requested with complete details
+- Structure your response clearly with proper formatting
+- Continue your response until you have fully answered the question
+- If information is not in the documents, say so clearly
+- IMPORTANT: Always provide complete answers, never stop mid-sentence or mid-thought"""
 
         try:
             response = requests.post(
@@ -431,15 +433,26 @@ Provide a complete and comprehensive answer based on the document content above.
             )
             
             response.raise_for_status()
-            answer = response.json()['choices'][0]['message']['content']
+            response_data = response.json()
+            answer = response_data['choices'][0]['message']['content']
             
-            logger.info(f"Phi-3 Mini response received, length: {len(answer)}")
+            # Check if response was truncated
+            finish_reason = response_data['choices'][0].get('finish_reason', 'unknown')
+            logger.info(f"Phi-3 Mini response received, length: {len(answer)}, finish_reason: {finish_reason}")
+            
+            # Add warning if response was truncated due to token limit
+            if finish_reason == 'length':
+                logger.warning("Response was truncated due to max_tokens limit!")
+                answer += "\n\n[Note: Response may have been truncated due to length limits. Consider asking for specific sections if you need more detail.]"
+            
             return {
                 "answer": answer,
                 "sources": results['metadatas'][0],
                 "context_used": len(context_parts),
                 "response_length": len(answer),
-                "model_used": "Phi-3 Mini (Local)"
+                "model_used": "Phi-3 Mini (Local)",
+                "finish_reason": finish_reason,
+                "max_tokens_used": max_tokens
             }
 
         except requests.exceptions.RequestException as lm_error:
